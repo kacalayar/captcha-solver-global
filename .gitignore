@@ -1,20 +1,40 @@
-__pycache__/
+# Python
 *.py[cod]
 *$py.class
+*.so
+__pycache__/
 *.egg-info/
 dist/
 build/
-.venv/
+
+# Virtual env
 venv/
+.env
+.env.local
+
+# IDE
 .vscode/
 .idea/
 *.swp
+
+# OS
 .DS_Store
-.env
-.env.local
+
+# Artifacts
 logs/
-*.log
+.pytest_cache/
+
+# Credentials / secrets
 .solver-token.env
 proxies.txt
+proxies.txt.*
+apikey.txt
 common/apikey.txt
+**/apikey.txt
+
+# Project local
 .gopath/
+tests/
+AGENTS.md
+CLAUDE.md
+.kiro/
