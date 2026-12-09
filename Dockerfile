@@ -23,6 +23,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
 ENV PYTHONUNBUFFERED=1 \
+    DISPLAY=:99 \
     TURNSTILE_HEADLESS=0 \
     RECAPTCHA_HEADLESS=0
 
@@ -31,4 +32,5 @@ EXPOSE 8877
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD curl -fsS "http://127.0.0.1:${PORT:-8877}/health" || exit 1
 
-CMD ["sh", "-c", "exec xvfb-run -a --server-args='-screen 0 1920x1080x24' python3 server.py"]
+# Start Xvfb in the background (avoids xvfb-run hangs in container runtimes) and exec server as PID 1
+CMD ["sh", "-c", "rm -f /tmp/.X99-lock && (ulimit -n 65536 2>/dev/null || true; Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp -ac) & exec python3 -u server.py"]
