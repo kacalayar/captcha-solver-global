@@ -351,6 +351,8 @@ curl -X POST http://127.0.0.1:8877/solve \
 | `PORT` | `8877` | HTTP listen port (auto-injected on Railway / PaaS) |
 | `BEARER_TOKEN` | *(unset)* | Static Bearer token enforced by FastAPI on `/solve`, `/status`, and `/logs` (leave unset for local dev or reverse-proxy-only auth) |
 | `MISTRAL_API_KEYS` | *(unset)* | Comma- or newline-separated Mistral API keys used as fallback when `common/apikey.txt` is not mounted |
+| `CLOAKBROWSER_LICENSE_KEY` | *(unset)* | CloakBrowser license key (if required by your CloakBrowser tier) so auth persists across redeploys |
+| `CLOAKBROWSER_CACHE_DIR` | `/root/.cloakbrowser` *(Docker)* | Directory where CloakBrowser caches its Chromium binary; mount a persistent volume here on PaaS |
 | `TURNSTILE_HEADLESS` | `1` | Set `0` to run Turnstile & Cloudflare solvers headful (required for interactive checkboxes; default `0` in Docker) |
 | `TURNSTILE_PROXY` | *(unset)* | Default proxy URL for Turnstile, Cloudflare, and AWS WAF |
 | `TURNSTILE_GEOIP` | *(unset)* | Set `1` to align browser timezone, locale, and WebGL to the proxy exit IP |
@@ -396,8 +398,9 @@ docker run -d --name captcha-solver \
    ```
    *(Optional: add `TURNSTILE_PROXY`, `TURNSTILE_GEOIP=1`, `RECAPTCHA_PROXY`, or `MISTRAL_API_KEYS` for image-challenge fallback.)*
 4. Under **Domains**, add your domain and map the container port to **`8877`**.
-5. Under **Resources**, allocate at least **2 GB RAM** (1 GB minimum for single low-concurrency solves; 2–4 GB recommended for Chromium stability).
-6. Click **Deploy** and verify `https://solver.yourdomain.com/health` and `https://solver.yourdomain.com/docs`.
+5. Under **Mounts / Storage**, attach a persistent volume to **`/root/.cloakbrowser`** so CloakBrowser's binary cache survives redeploys (and set `CLOAKBROWSER_LICENSE_KEY` in Environment if you use a license key).
+6. Under **Resources**, allocate at least **2 GB RAM** (1 GB minimum for single low-concurrency solves; 2–4 GB recommended for Chromium stability).
+7. Click **Deploy** and verify `https://solver.yourdomain.com/health` and `https://solver.yourdomain.com/docs`.
 
 ### Deploy to Railway
 
@@ -409,9 +412,13 @@ docker run -d --name captcha-solver \
    SOLVER_PUBLIC_URL=https://<your-service>.up.railway.app
    TURNSTILE_HEADLESS=0
    RECAPTCHA_HEADLESS=0
+   # Optional:
+   # MISTRAL_API_KEYS=key1,key2
+   # CLOAKBROWSER_LICENSE_KEY=your-license-key
    ```
-4. Under **Settings → Deploy**, set the **Healthcheck Path** to `/health`.
-5. Under **Settings → Networking**, generate a public domain (or attach a custom domain) and verify `/health` and `/docs`.
+4. *(Recommended)* Attach a **Volume** mounted at **`/root/.cloakbrowser`** so CloakBrowser does not re-download its Chromium binary on every redeploy.
+5. Under **Settings → Deploy**, set the **Healthcheck Path** to `/health`.
+6. Under **Settings → Networking**, generate a public domain (or attach a custom domain) and verify `/health` and `/docs`.
 
 > [!TIP]
 > **PaaS & Datacenter IP Tip:** Cloud PaaS providers (Railway, EasyPanel VPS, Fly.io, Render) run on datacenter IPs that are heavily scored by Cloudflare, Akamai, DataDome, and PerimeterX. Pass a residential/mobile proxy via `TURNSTILE_PROXY` / `RECAPTCHA_PROXY` or the per-request `proxy` field for best pass rates.

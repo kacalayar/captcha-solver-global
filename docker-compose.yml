@@ -18,6 +18,13 @@ services:
       RECAPTCHA_PROXY: "${RECAPTCHA_PROXY:-}"
       RECAPTCHA_GEOIP: "${RECAPTCHA_GEOIP:-}"
       MISTRAL_API_KEYS: "${MISTRAL_API_KEYS:-}"
-    # Optional: mount a keyfile instead of using MISTRAL_API_KEYS
-    # volumes:
-    #   - ./common/apikey.txt:/app/common/apikey.txt:ro
+      CLOAKBROWSER_LICENSE_KEY: "${CLOAKBROWSER_LICENSE_KEY:-}"
+      CLOAKBROWSER_CACHE_DIR: /root/.cloakbrowser
+    volumes:
+      # Persist CloakBrowser binary & state across redeploys
+      - cloakbrowser_cache:/root/.cloakbrowser
+      # Optional: mount a keyfile instead of using MISTRAL_API_KEYS
+      # - ./common/apikey.txt:/app/common/apikey.txt:ro
+
+volumes:
+  cloakbrowser_cache:
