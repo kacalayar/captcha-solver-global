@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libpangocairo-1.0-0 libcairo-gobject2 libgdk-pixbuf-2.0-0 \
     libxss1 libxtst6 libgl1 \
     fonts-liberation fonts-noto-color-emoji \
-    xvfb curl ca-certificates \
+    xvfb xauth curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
