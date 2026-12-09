@@ -118,7 +118,7 @@ curl -X POST http://127.0.0.1:8877/solve \
 | `GET` | `/status` | Bearer token | Service status and currently running solve tasks |
 | `GET` | `/logs` | Bearer token | Recent solve events (ring buffer of last 100 events; `lines` caps at 200) |
 | `POST` | `/solve` | Bearer token | Solve a challenge, dispatched by `type` |
-| `GET` | `/docs` | Public | Interactive **Swagger UI** with runnable request examples |
+| `GET` | `/docs` | Public | Interactive **Scalar** API reference with runnable request examples |
 | `GET` | `/redoc` | Public | Clean **ReDoc** reference documentation |
 | `GET` | `/openapi.json` | Public | Raw OpenAPI 3 specification |
 
@@ -127,10 +127,10 @@ curl -X POST http://127.0.0.1:8877/solve \
 
 ### Interactive Docs
 
-Open `http://127.0.0.1:8877/docs` (Swagger UI) or `http://127.0.0.1:8877/redoc` (ReDoc). Swagger UI includes:
-- A **preset examples dropdown** on `POST /solve` for quick testing.
-- A **Servers dropdown** to switch between `Local` and `Public` (`SOLVER_PUBLIC_URL`).
-- An **Authorize** button that forwards your Bearer token on "Try it out".
+Open `http://127.0.0.1:8877/docs` (**Scalar**) or `http://127.0.0.1:8877/redoc` (**ReDoc**). Scalar includes:
+- A **preset examples selector** on `POST /solve` for quick testing.
+- A **Server selector** to switch between `Local` and `Public` (`SOLVER_PUBLIC_URL`).
+- Persistent **Bearer Auth** (`persist_auth=True`) that forwards your token on live test requests.
 
 ### Request Schema (`POST /solve`)
 
@@ -355,7 +355,7 @@ curl -X POST http://127.0.0.1:8877/solve \
 | `RECAPTCHA_HEADLESS` | `0` | Set `1` to force headless mode for reCAPTCHA (lower success rate) |
 | `RECAPTCHA_PROXY` | *(unset)* | Proxy URL for reCAPTCHA browser sessions |
 | `RECAPTCHA_GEOIP` | *(unset)* | Set `1` to align browser geo fingerprint to the reCAPTCHA proxy IP |
-| `SOLVER_PUBLIC_URL` | `https://solver.example.com` | Public base URL displayed in Swagger/ReDoc servers dropdown |
+| `SOLVER_PUBLIC_URL` | `https://solver.example.com` | Public base URL displayed in the Scalar/ReDoc server selector |
 | `SOLVER_ALLOW_PRIVATE` | *(unset)* | Set `1` to disable the SSRF guard for private/loopback targets (**keep unset in production**) |
 
 ### Browser Display Modes

@@ -1,6 +1,7 @@
 # Declarative manifest for reproducibility. These already live in the project venv
 # (run.sh sources it); this file documents the runtime deps, it is not auto-installed.
 fastapi
+scalar-fastapi
 uvicorn
 pydantic
 cloakbrowser
