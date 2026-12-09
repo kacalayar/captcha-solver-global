@@ -4,6 +4,7 @@ import ipaddress
 import itertools
 import logging
 import os
+import secrets
 import socket
 import time
 from collections import deque
@@ -11,7 +12,7 @@ from typing import Any, Optional
 from urllib.parse import urlparse
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Query
-from fastapi.security import HTTPBearer
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 from scalar_fastapi import get_scalar_api_reference
 
@@ -67,11 +68,23 @@ async def scalar_docs():
     )
 
 
-# Non-enforcing Bearer scheme: makes Scalar show an Auth input and forward the
-# token on "Test Request". auto_error=False means a missing/malformed token yields None and
-# the endpoint proceeds — real enforcement stays at the Caddy layer (public domain only).
-_bearer = HTTPBearer(auto_error=False, description="Bearer token (required on the public "
-                     "domain; enforced by the reverse proxy). Ignored for local calls.")
+# Bearer scheme: when BEARER_TOKEN env is set (e.g. Railway/EasyPanel/Docker), FastAPI
+# enforces it directly on /solve, /status, and /logs. When unset, enforcement is left
+# to an upstream reverse proxy (Caddy) or disabled for local development.
+_BEARER_TOKEN = os.getenv("BEARER_TOKEN", "").strip()
+_bearer_scheme = HTTPBearer(
+    auto_error=False,
+    description="Bearer token (enforced when BEARER_TOKEN is set or via reverse proxy). "
+    "Ignored for unauthenticated local calls.",
+)
+
+
+def _bearer(creds: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_scheme)):
+    if not _BEARER_TOKEN:
+        return None
+    if not creds or not secrets.compare_digest(creds.credentials, _BEARER_TOKEN):
+        raise HTTPException(status_code=403, detail="Invalid or missing Bearer token")
+    return creds.credentials
 SUPPORTED = ["turnstile", "recaptcha", "hcaptcha", "cloudflare", "awswaf", "botguard", "datadome", "perimeterx", "akamai", "aliyun"]
 # Page-level solvers that harvest a cookie/token from the live page (no sitekey needed).
 _PAGE_LEVEL = ("cloudflare", "awswaf", "botguard", "datadome", "perimeterx", "akamai")

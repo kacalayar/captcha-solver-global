@@ -12,6 +12,7 @@ Sync + stdlib only (urllib) — call from async via asyncio.to_thread.
 import itertools
 import json
 import logging
+import os
 import threading
 import time
 import urllib.error
@@ -32,12 +33,18 @@ _COOLDOWN_S = 60  # wall-clock park duration for a failed key
 class KeyPool:
     def __init__(self, keyfile: str, model: str = _DEFAULT_MODEL,
                  start_index: int = 0):
-        keys = [k.strip() for k in Path(keyfile).read_text().splitlines() if k.strip()]
+        path = Path(keyfile)
+        if path.exists():
+            raw = path.read_text().splitlines()
+        else:
+            env_keys = os.getenv("MISTRAL_API_KEYS", "")
+            raw = env_keys.replace(",", "\n").splitlines()
+        keys = [k.strip() for k in raw if k.strip()]
         # dedupe, preserve order
         seen = set()
         self.keys = [k for k in keys if not (k in seen or seen.add(k))]
         if not self.keys:
-            raise ValueError(f"no keys in {keyfile}")
+            raise ValueError(f"no keys in {keyfile} (or MISTRAL_API_KEYS env)")
         self.model = model
         self._lock = threading.Lock()
         # round-robin cursor, started at a caller-chosen offset to spread load

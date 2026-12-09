@@ -1,0 +1,23 @@
+services:
+  captcha-solver:
+    build: .
+    image: captcha-solver:latest
+    container_name: captcha-solver
+    restart: unless-stopped
+    shm_size: "1gb"
+    ports:
+      - "${PORT:-8877}:8877"
+    environment:
+      PORT: 8877
+      BEARER_TOKEN: "${BEARER_TOKEN:-}"
+      SOLVER_PUBLIC_URL: "${SOLVER_PUBLIC_URL:-http://127.0.0.1:8877}"
+      TURNSTILE_HEADLESS: "${TURNSTILE_HEADLESS:-0}"
+      TURNSTILE_PROXY: "${TURNSTILE_PROXY:-}"
+      TURNSTILE_GEOIP: "${TURNSTILE_GEOIP:-}"
+      RECAPTCHA_HEADLESS: "${RECAPTCHA_HEADLESS:-0}"
+      RECAPTCHA_PROXY: "${RECAPTCHA_PROXY:-}"
+      RECAPTCHA_GEOIP: "${RECAPTCHA_GEOIP:-}"
+      MISTRAL_API_KEYS: "${MISTRAL_API_KEYS:-}"
+    # Optional: mount a keyfile instead of using MISTRAL_API_KEYS
+    # volumes:
+    #   - ./common/apikey.txt:/app/common/apikey.txt:ro

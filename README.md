@@ -123,7 +123,7 @@ curl -X POST http://127.0.0.1:8877/solve \
 | `GET` | `/openapi.json` | Public | Raw OpenAPI 3 specification |
 
 > [!NOTE]
-> On `localhost`, the FastAPI server enforces no authentication. When exposed publicly, a reverse proxy (e.g., Caddy) enforces Bearer token auth on `/solve`, `/status`, and `/logs`, while keeping `/health` and docs endpoints allow-listed.
+> Set `BEARER_TOKEN` to enforce Bearer authentication directly inside FastAPI (recommended for Docker/PaaS deployments such as EasyPanel or Railway). When `BEARER_TOKEN` is unset, the app enforces no auth locally and delegates protection to a reverse proxy (e.g., Caddy), keeping `/health` and docs endpoints public.
 
 ### Interactive Docs
 
@@ -348,8 +348,10 @@ curl -X POST http://127.0.0.1:8877/solve \
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
-| `PORT` | `8877` | HTTP listen port |
-| `TURNSTILE_HEADLESS` | `1` | Set `0` to run Turnstile & Cloudflare solvers headful (required for interactive checkboxes) |
+| `PORT` | `8877` | HTTP listen port (auto-injected on Railway / PaaS) |
+| `BEARER_TOKEN` | *(unset)* | Static Bearer token enforced by FastAPI on `/solve`, `/status`, and `/logs` (leave unset for local dev or reverse-proxy-only auth) |
+| `MISTRAL_API_KEYS` | *(unset)* | Comma- or newline-separated Mistral API keys used as fallback when `common/apikey.txt` is not mounted |
+| `TURNSTILE_HEADLESS` | `1` | Set `0` to run Turnstile & Cloudflare solvers headful (required for interactive checkboxes; default `0` in Docker) |
 | `TURNSTILE_PROXY` | *(unset)* | Default proxy URL for Turnstile, Cloudflare, and AWS WAF |
 | `TURNSTILE_GEOIP` | *(unset)* | Set `1` to align browser timezone, locale, and WebGL to the proxy exit IP |
 | `RECAPTCHA_HEADLESS` | `0` | Set `1` to force headless mode for reCAPTCHA (lower success rate) |
@@ -362,6 +364,57 @@ curl -X POST http://127.0.0.1:8877/solve \
 
 - **reCAPTCHA** runs **headed by default** (`RECAPTCHA_HEADLESS=0`) because headless mode is aggressively scored. Always wrap the server in `xvfb-run` on headless Linux hosts.
 - **Turnstile / Cloudflare** default to headless standalone (`TURNSTILE_HEADLESS=1`), but should be run with `TURNSTILE_HEADLESS=0` under Xvfb in production so interactive checkbox paths work.
+
+### Deploy with Docker / Docker Compose
+
+The repository includes a production-ready [Dockerfile](Dockerfile) (with `xvfb` and all Chromium/OpenCV system dependencies pre-installed) and [docker-compose.yml](docker-compose.yml).
+
+```bash
+# Using Docker Compose (recommended — sets shm_size: 1gb)
+BEARER_TOKEN="your-strong-random-token" docker compose up -d --build
+
+# Or plain Docker
+docker build -t captcha-solver .
+docker run -d --name captcha-solver \
+  --shm-size=1g \
+  -p 8877:8877 \
+  -e BEARER_TOKEN="your-strong-random-token" \
+  -e SOLVER_PUBLIC_URL="https://solver.example.com" \
+  captcha-solver
+```
+
+### Deploy to EasyPanel
+
+1. Create a new **App** service in EasyPanel and connect this GitHub repository.
+2. Under **Source → Build**, select **Dockerfile** (defaults to `./Dockerfile`).
+3. Under **Environment**, set at minimum:
+   ```env
+   BEARER_TOKEN=your-strong-random-token
+   SOLVER_PUBLIC_URL=https://solver.yourdomain.com
+   TURNSTILE_HEADLESS=0
+   RECAPTCHA_HEADLESS=0
+   ```
+   *(Optional: add `TURNSTILE_PROXY`, `TURNSTILE_GEOIP=1`, `RECAPTCHA_PROXY`, or `MISTRAL_API_KEYS` for image-challenge fallback.)*
+4. Under **Domains**, add your domain and map the container port to **`8877`**.
+5. Under **Resources**, allocate at least **2 GB RAM** (1 GB minimum for single low-concurrency solves; 2–4 GB recommended for Chromium stability).
+6. Click **Deploy** and verify `https://solver.yourdomain.com/health` and `https://solver.yourdomain.com/docs`.
+
+### Deploy to Railway
+
+1. Create a **New Project → Deploy from GitHub Repo** and select this repository.
+2. Railway automatically detects the root [Dockerfile](Dockerfile) and injects `PORT` at runtime (`server.py` binds to `0.0.0.0:$PORT` automatically).
+3. Open **Variables** and configure:
+   ```env
+   BEARER_TOKEN=your-strong-random-token
+   SOLVER_PUBLIC_URL=https://<your-service>.up.railway.app
+   TURNSTILE_HEADLESS=0
+   RECAPTCHA_HEADLESS=0
+   ```
+4. Under **Settings → Deploy**, set the **Healthcheck Path** to `/health`.
+5. Under **Settings → Networking**, generate a public domain (or attach a custom domain) and verify `/health` and `/docs`.
+
+> [!TIP]
+> **PaaS & Datacenter IP Tip:** Cloud PaaS providers (Railway, EasyPanel VPS, Fly.io, Render) run on datacenter IPs that are heavily scored by Cloudflare, Akamai, DataDome, and PerimeterX. Pass a residential/mobile proxy via `TURNSTILE_PROXY` / `RECAPTCHA_PROXY` or the per-request `proxy` field for best pass rates.
 
 ### Production Service (`systemd`)
 
@@ -424,7 +477,10 @@ Requests to protected routes without a valid token return `403 Forbidden`.
 
 ```text
 captcha-solver-global/
-├── server.py                   # FastAPI dispatcher (:8877), SSRF guard, monitoring ring buffer
+├── server.py                   # FastAPI dispatcher (:8877), Scalar docs, SSRF guard, optional Bearer auth
+├── Dockerfile                  # Production container (Python 3.12 + Chromium deps + Xvfb)
+├── docker-compose.yml          # Ready-to-run Compose stack (shm_size: 1gb)
+├── .dockerignore               # Excludes secrets, venvs, and local artifacts from image builds
 ├── run.sh                      # Virtualenv launcher script
 ├── requirements.txt            # Python runtime dependencies
 ├── .solver-token.env.example   # Bearer token template for reverse-proxy auth
