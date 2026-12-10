@@ -92,9 +92,10 @@ def browser_kwargs(prefix: str, proxy: str = "", user_agent: str = "",
           "headless": os.getenv(f"{prefix}_HEADLESS", default_headless) != "0"}
     if proxy or os.getenv(f"{prefix}_PROXY"):
         kw["proxy"] = proxy or os.environ[f"{prefix}_PROXY"]
-    if user_agent or fp.get("ua"):
-        kw["user_agent"] = user_agent or fp["ua"]
     args = []
+    ua = user_agent or fp.get("ua")
+    if ua:
+        args.append(f"--user-agent={ua}")
     if fp.get("locale"):
         args.append(f"--lang={fp['locale']}")
         args.append(f"--fingerprint-locale={fp['locale']}")
@@ -122,7 +123,7 @@ def browser_kwargs(prefix: str, proxy: str = "", user_agent: str = "",
     return kw
 
 
-def browser_context_kwargs(fingerprint: dict = None) -> dict:
+def browser_context_kwargs(fingerprint: dict = None, user_agent: str = "") -> dict:
     """Cookie-free context pinned to the caller's profile, not the launch default."""
     fp = fingerprint or {}
     kw = {}
@@ -133,8 +134,9 @@ def browser_context_kwargs(fingerprint: dict = None) -> dict:
         kw["locale"] = fp["locale"]
     if fp.get("timezone_id"):
         kw["timezone_id"] = fp["timezone_id"]
-    if fp.get("ua"):
-        kw["user_agent"] = fp["ua"]
+    ua = user_agent or fp.get("ua")
+    if ua:
+        kw["user_agent"] = ua
     return kw
 
 

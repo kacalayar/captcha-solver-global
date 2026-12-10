@@ -186,7 +186,7 @@ async def solve_hcaptcha(sitekey: str, url: str, max_attempts: int = 3,
 
         async with await cloakbrowser.launch_async(
                 **_browser_kwargs(proxy, user_agent, fingerprint)) as browser:
-            ctx = await browser.new_context(**browser_context_kwargs(fingerprint))
+            ctx = await browser.new_context(**browser_context_kwargs(fingerprint, user_agent))
             await apply_fingerprint(ctx, fingerprint)
             page = await ctx.new_page()
             try:
@@ -249,7 +249,7 @@ async def solve_hcaptcha_invisible(sitekey: str, url: str, rqdata: str = "",
     async with _solve_lock:
         async with await cloakbrowser.launch_async(
                 **_browser_kwargs(proxy, user_agent, fingerprint)) as browser:
-            ctx = await browser.new_context(**browser_context_kwargs(fingerprint))
+            ctx = await browser.new_context(**browser_context_kwargs(fingerprint, user_agent))
             await apply_fingerprint(ctx, fingerprint)
             page = await ctx.new_page()
             try:
@@ -326,7 +326,7 @@ async def solve_hcaptcha_realpage(url: str, sitekey: str = None,
     async with _solve_lock:
         async with await cloakbrowser.launch_async(
                 **_browser_kwargs(proxy, user_agent, fingerprint)) as browser:
-            ctx = await browser.new_context(**browser_context_kwargs(fingerprint))
+            ctx = await browser.new_context(**browser_context_kwargs(fingerprint, user_agent))
             await apply_fingerprint(ctx, fingerprint)
             page = await ctx.new_page()
             try:
