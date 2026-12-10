@@ -49,17 +49,26 @@ _INVISIBLE_PAGE = """<!DOCTYPE html><html><head>
 <script src="https://js.hcaptcha.com/1/api.js?onload=onloadHCaptcha&render=explicit" async defer></script>
 </head><body>
 <script>
-  window.__token = ""; window.__err = "";
+  window.__token = ""; window.__ekey = ""; window.__err = "";
   function onloadHCaptcha() {
     try {
       var wid = hcaptcha.render('hcaptcha-container', {
         sitekey: '__SITEKEY__',
         size: 'invisible',
+        rqdata: '__RQDATA__',
         callback: function(t) { window.__token = t; },
         'error-callback': function(e) { window.__err = String(e); },
         'expired-callback': function() { window.__err = 'expired'; },
       });
-      setTimeout(function() { hcaptcha.execute(wid); }, 300);
+      setTimeout(function() {
+        try {
+          hcaptcha.execute(wid, {async: true}).then(function(r) {
+            if (typeof r === 'string') { window.__token = r; return; }
+            window.__token = (r && r.response) || window.__token;
+            window.__ekey = (r && r.key) || "";
+          }).catch(function(e) { window.__err = String(e); });
+        } catch(e) { hcaptcha.execute(wid); }
+      }, 300);
     } catch(e) { window.__err = String(e); }
   }
 </script>
@@ -219,7 +228,7 @@ async def solve_hcaptcha(sitekey: str, url: str, max_attempts: int = 3) -> dict:
 
 # ── Invisible (execute) ────────────────────────────────────────────────
 
-async def solve_hcaptcha_invisible(sitekey: str, url: str) -> dict:
+async def solve_hcaptcha_invisible(sitekey: str, url: str, rqdata: str = "") -> dict:
     """Solve hCaptcha invisible via programmatic hcaptcha.execute().
 
     Zero interaction — the token arrives without any challenge. Works for
@@ -228,7 +237,7 @@ async def solve_hcaptcha_invisible(sitekey: str, url: str) -> dict:
     Returns {token, elapsed, method} or {error, elapsed}.
     """
     t0 = time.monotonic()
-    body = _INVISIBLE_PAGE.replace("__SITEKEY__", sitekey)
+    body = _INVISIBLE_PAGE.replace("__SITEKEY__", sitekey).replace("__RQDATA__", rqdata or "")
     async with _solve_lock:
         async with await cloakbrowser.launch_async(**_browser_kwargs()) as browser:
             page = await browser.new_page()
@@ -239,7 +248,9 @@ async def solve_hcaptcha_invisible(sitekey: str, url: str) -> dict:
                     await asyncio.sleep(1)
                     token = await page.evaluate("() => window.__token || ''")
                     if token:
+                        ekey = await page.evaluate("() => window.__ekey || ''")
                         return {"token": token,
+                                **({"ekey": ekey} if ekey else {}),
                                 "elapsed": round(time.monotonic() - t0, 1),
                                 "method": "invisible"}
                     err = await page.evaluate("() => window.__err || ''")
