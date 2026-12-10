@@ -359,6 +359,9 @@ curl -X POST http://127.0.0.1:8877/solve \
 | `RECAPTCHA_HEADLESS` | `0` | Set `1` to force headless mode for reCAPTCHA (lower success rate) |
 | `RECAPTCHA_PROXY` | *(unset)* | Proxy URL for reCAPTCHA browser sessions |
 | `RECAPTCHA_GEOIP` | *(unset)* | Set `1` to align browser geo fingerprint to the reCAPTCHA proxy IP |
+| `HCAPTCHA_HEADLESS` | `0` | Set `1` to force headless mode for hCaptcha (defaults to headful `0`) |
+| `HCAPTCHA_PROXY` | *(unset)* | Proxy URL for hCaptcha browser sessions |
+| `HCAPTCHA_GEOIP` | *(unset)* | Set `1` to align browser geo fingerprint to the hCaptcha proxy IP |
 | `SOLVER_PUBLIC_URL` | `https://solver.example.com` | Public base URL displayed in the Scalar/ReDoc server selector |
 | `SOLVER_ALLOW_PRIVATE` | *(unset)* | Set `1` to disable the SSRF guard for private/loopback targets (**keep unset in production**) |
 
