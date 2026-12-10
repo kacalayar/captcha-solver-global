@@ -16,8 +16,9 @@ import base64
 import io
 import logging
 import re
+import time
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageStat
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +53,21 @@ async def _challenge_meta(fr) -> dict:
     return await fr.evaluate(_CHALLENGE_META_JS)
 
 
+async def _wait_challenge_meta(fr, timeout: float = 15.0) -> dict:
+    """The challenge URL appears before its canvas/task DOM; wait for both."""
+    end = time.monotonic() + timeout
+    meta = {}
+    while time.monotonic() < end:
+        try:
+            meta = await _challenge_meta(fr)
+        except Exception:
+            meta = {}
+        if meta.get("canvasRect") and meta.get("target"):
+            return meta
+        await asyncio.sleep(0.25)
+    return meta
+
+
 async def _get_canvas_b64(fr) -> str:
     """Get the full canvas as a base64-encoded PNG data URL."""
     return await fr.evaluate("""() => {
@@ -59,6 +75,27 @@ async def _get_canvas_b64(fr) -> str:
         if (!c) return '';
         return c.toDataURL('image/png').split(',')[1];
     }""")
+
+
+def _canvas_painted(b64: str) -> bool:
+    try:
+        img = Image.open(io.BytesIO(base64.b64decode(b64))).convert("L")
+        return ImageStat.Stat(img).stddev[0] > 5
+    except Exception:
+        return False
+
+
+async def _get_ready_canvas_b64(fr, timeout: float = 15.0) -> str:
+    """Wait until the canvas has actually painted, not just exists."""
+    end = time.monotonic() + timeout
+    prev = ""
+    while time.monotonic() < end:
+        b64 = await _get_canvas_b64(fr)
+        if b64 and b64 == prev and _canvas_painted(b64):
+            return b64
+        prev = b64
+        await asyncio.sleep(0.25)
+    return prev
 
 
 def _grid_overlay(b64: str, grid: int = _GRID) -> str:
@@ -92,7 +129,7 @@ async def _pick_cells(fr, keypool, target: str, grid: int = _GRID) -> list[int]:
     classification — VLMs handle this far more accurately than pixel
     coordinates. Returns deduplicated cell indices or [].
     """
-    b64 = await _get_canvas_b64(fr)
+    b64 = await _get_ready_canvas_b64(fr)
     if not b64:
         return []
     gridded = _grid_overlay(b64, grid)
@@ -162,7 +199,7 @@ async def _solve_drag(fr, page, keypool) -> bool:
     ponytail: best-effort — drag adversarial challenges may still fail.
     Upgrade path: mouse.drag_and_drop or target-specific coordinate tuning.
     """
-    b64 = await _get_canvas_b64(fr)
+    b64 = await _get_ready_canvas_b64(fr)
     if not b64:
         return False
     gridded = _grid_overlay(b64, _GRID)
@@ -224,7 +261,8 @@ async def solve_hcaptcha_challenge(fr, page, keypool, max_pages: int = 5) -> boo
 
     Returns True if Verify was pressed (caller checks for token).
     """
-    meta = await _challenge_meta(fr)
+    fr = _find_challenge_frame(page) or fr
+    meta = await _wait_challenge_meta(fr)
     if not meta.get("canvasRect"):
         log.info("no challenge canvas found")
         return False
@@ -243,7 +281,8 @@ async def solve_hcaptcha_challenge(fr, page, keypool, max_pages: int = 5) -> boo
     log.info("challenge: target=%r btn=%r", target, meta.get("buttonText"))
 
     for page_num in range(1, max_pages + 1):
-        meta = await _challenge_meta(fr)
+        fr = _find_challenge_frame(page) or fr
+        meta = await _wait_challenge_meta(fr)
         target = meta.get("target", "")
         btn_text = meta.get("buttonText", "")
 
