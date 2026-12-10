@@ -94,12 +94,41 @@ _SELF_URL = ("botguard", "perimeterx", "aliyun")
 # Allow private/loopback targets only when explicitly opted in (dev/testing).
 _ALLOW_PRIVATE = os.getenv("SOLVER_ALLOW_PRIVATE") == "1"
 
-# ── Monitoring ring buffer ───────────────────────────────────────────
+# ── Monitoring ring buffer & cumulative stats ────────────────────────
+_started_at = time.time()
 _solve_log = deque(maxlen=100)
 # Concurrent solves of different types can run at once (per-type locks), so track
 # current tasks by id rather than a single global that they'd clobber.
 _solve_current: dict = {}
 _task_ids = itertools.count(1)
+_stats_by_type: dict[str, dict[str, Any]] = {}
+
+
+def _record_stat(type_: str, ok: bool, elapsed: Optional[float] = None,
+                 error: Optional[str] = None, timed_out: bool = False):
+    """Update cumulative per-type solve statistics."""
+    s = _stats_by_type.setdefault(type_, {
+        "total": 0, "succeeded": 0, "failed": 0, "timed_out": 0,
+        "elapsed_sum": 0.0, "elapsed_count": 0,
+        "last_status": None, "last_error": None, "last_at": None,
+    })
+    s["total"] += 1
+    if ok:
+        s["succeeded"] += 1
+        s["last_status"] = "success"
+    else:
+        s["failed"] += 1
+        if timed_out:
+            s["timed_out"] += 1
+            s["last_status"] = "timeout"
+        else:
+            s["last_status"] = "failed"
+        if error:
+            s["last_error"] = str(error)[:200]
+    if isinstance(elapsed, (int, float)) and elapsed >= 0:
+        s["elapsed_sum"] += float(elapsed)
+        s["elapsed_count"] += 1
+    s["last_at"] = time.time()
 
 
 def _is_solved(result: dict) -> bool:
@@ -113,9 +142,11 @@ def _is_solved(result: dict) -> bool:
 
 
 def _log_solve(type_: str, sitekey: Optional[str], url: str, result: dict):
-    """Push a solve event to the ring buffer."""
+    """Push a solve event to the ring buffer and update cumulative stats."""
     sitekey = sitekey or ""  # cloudflare has no sitekey
     solved = _is_solved(result)
+    ok = solved and not result.get("error")
+    _record_stat(type_, ok=ok, elapsed=result.get("elapsed"), error=result.get("error"))
     _solve_log.appendleft({
         "type": type_,
         "sitekey": sitekey[:12] + ("..." if len(sitekey) > 12 else ""),
@@ -125,7 +156,7 @@ def _log_solve(type_: str, sitekey: Optional[str], url: str, result: dict):
         "elapsed": result.get("elapsed"),
         "method": result.get("method"),
         "timestamp": time.time(),
-        "success": solved and not result.get("error"),
+        "success": ok,
     })
 
 
@@ -357,6 +388,29 @@ class LogsResponse(BaseModel):
     total: int
 
 
+class TypeStats(BaseModel):
+    total: int
+    succeeded: int
+    failed: int
+    timed_out: int
+    success_rate: float = Field(description="Percentage of succeeded solves (0.0 - 100.0).")
+    avg_elapsed_s: Optional[float] = Field(None, description="Average solve duration in seconds.")
+    last_status: Optional[str] = None
+    last_error: Optional[str] = None
+    last_at: Optional[float] = None
+
+
+class StatsResponse(BaseModel):
+    uptime_s: float = Field(description="Server uptime in seconds.")
+    total: int
+    succeeded: int
+    failed: int
+    timed_out: int
+    success_rate: float = Field(description="Overall success rate percentage (0.0 - 100.0).")
+    avg_elapsed_s: Optional[float] = Field(None, description="Overall average solve duration in seconds.")
+    by_type: dict[str, TypeStats] = Field(description="Per-solver breakdown.")
+
+
 @app.get("/health", response_model=HealthResponse, tags=["monitoring"],
          operation_id="health",
          summary="Liveness + supported types (public, no auth)")
@@ -557,11 +611,14 @@ async def solve(req: SolveRequest = Body(..., openapi_examples=_SOLVE_EXAMPLES))
         _log_solve(req.type, req.sitekey, url_log, result)
         return result
     except (TimeoutError, asyncio.TimeoutError):
-        raise HTTPException(408, f"solve timed out after {req.timeout_s or 60}s")
+        msg = f"solve timed out after {req.timeout_s or 60}s"
+        _record_stat(req.type, ok=False, elapsed=float(req.timeout_s or 60), error=msg, timed_out=True)
+        raise HTTPException(408, msg)
     except HTTPException:
         raise
     except Exception as e:
         log.error("Solve failed: %s", e, exc_info=True)
+        _record_stat(req.type, ok=False, error=str(e))
         raise HTTPException(500, str(e))
     finally:
         _solve_current.pop(task_id, None)
@@ -587,6 +644,47 @@ async def solver_status():
     return {
         "services": {t: "online" for t in SUPPORTED},
         "current": list(_solve_current.values()),
+    }
+
+
+@app.get("/stats", response_model=StatsResponse, tags=["monitoring"],
+         operation_id="stats",
+         dependencies=[Depends(_bearer)],
+         summary="Cumulative solve statistics (success rate, latency, per-type breakdown)")
+async def solver_stats():
+    """Aggregate success/failure counts, success rate (%), and average solve duration since startup."""
+    total = succeeded = failed = timed_out = 0
+    elapsed_sum = 0.0
+    elapsed_count = 0
+    by_type: dict[str, dict[str, Any]] = {}
+    for t, s in sorted(_stats_by_type.items()):
+        t_total = s["total"]
+        total += t_total
+        succeeded += s["succeeded"]
+        failed += s["failed"]
+        timed_out += s["timed_out"]
+        elapsed_sum += s["elapsed_sum"]
+        elapsed_count += s["elapsed_count"]
+        by_type[t] = {
+            "total": t_total,
+            "succeeded": s["succeeded"],
+            "failed": s["failed"],
+            "timed_out": s["timed_out"],
+            "success_rate": round((s["succeeded"] / t_total) * 100.0, 1) if t_total else 0.0,
+            "avg_elapsed_s": round(s["elapsed_sum"] / s["elapsed_count"], 2) if s["elapsed_count"] else None,
+            "last_status": s["last_status"],
+            "last_error": s["last_error"],
+            "last_at": s["last_at"],
+        }
+    return {
+        "uptime_s": round(time.time() - _started_at, 1),
+        "total": total,
+        "succeeded": succeeded,
+        "failed": failed,
+        "timed_out": timed_out,
+        "success_rate": round((succeeded / total) * 100.0, 1) if total else 0.0,
+        "avg_elapsed_s": round(elapsed_sum / elapsed_count, 2) if elapsed_count else None,
+        "by_type": by_type,
     }
 
 
