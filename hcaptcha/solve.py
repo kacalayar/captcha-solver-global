@@ -255,7 +255,9 @@ async def solve_hcaptcha_invisible(sitekey: str, url: str, rqdata: str = "",
             try:
                 await page.route(route_glob(url), lambda r: r.fulfill(body=body, status=200))
                 await page.goto(url, wait_until="domcontentloaded", timeout=30000)
-                for _ in range(25):
+                challenge_seen = False
+                deadline = time.monotonic() + 45
+                while time.monotonic() < deadline:
                     await asyncio.sleep(1)
                     token = await page.evaluate("() => window.__token || ''")
                     if token:
@@ -273,6 +275,13 @@ async def solve_hcaptcha_invisible(sitekey: str, url: str, rqdata: str = "",
                     if err:
                         return {"error": f"execute() failed: {err}",
                                 "elapsed": round(time.monotonic() - t0, 1)}
+                    # execute() blocks while hCaptcha shows an image challenge. Solve it in
+                    # the same page so the pending promise can finally resolve.
+                    if not challenge_seen and _has_challenge(page):
+                        challenge_seen = True
+                        log.info("invisible execute: challenge detected, solving via vision")
+                        if not await _solve_challenge(page):
+                            await _close_challenge(page)
                 return {"error": "execute() timed out",
                         "elapsed": round(time.monotonic() - t0, 1)}
             finally:
