@@ -38,3 +38,5 @@ tests/
 AGENTS.md
 CLAUDE.md
 .kiro/
+
+.tokensave/
