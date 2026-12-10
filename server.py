@@ -102,6 +102,8 @@ _solve_log = deque(maxlen=100)
 _solve_current: dict = {}
 _task_ids = itertools.count(1)
 _stats_by_type: dict[str, dict[str, Any]] = {}
+_jobs: dict[str, dict[str, Any]] = {}
+_MAX_JOBS = 200
 
 
 def _record_stat(type_: str, ok: bool, elapsed: Optional[float] = None,
@@ -414,6 +416,24 @@ class StatsResponse(BaseModel):
     by_type: dict[str, TypeStats] = Field(description="Per-solver breakdown.")
 
 
+class AsyncJobAccepted(BaseModel):
+    job_id: str = Field(examples=["a1b2c3d4e5f60718293a4b5c"])
+    status: str = Field(examples=["pending"])
+    poll_url: str = Field(examples=["/jobs/a1b2c3d4e5f60718293a4b5c"])
+
+
+class AsyncJobStatus(BaseModel):
+    job_id: str
+    status: str = Field(description="pending | running | done | error")
+    type: str
+    created_at: float
+    started_at: Optional[float] = None
+    finished_at: Optional[float] = None
+    result: Optional[dict[str, Any]] = Field(None, description="Populated when status == 'done' (same shape as POST /solve).")
+    error: Optional[str] = Field(None, description="Populated when status == 'error'.")
+    status_code: Optional[int] = Field(None, description="HTTP-equivalent status code (200, 408, 500).")
+
+
 @app.get("/health", response_model=HealthResponse, tags=["monitoring"],
          operation_id="health",
          summary="Liveness + supported types (public, no auth)")
@@ -544,41 +564,7 @@ async def _dispatch(req: SolveRequest) -> dict:
     return {"type": "recaptcha", **r}
 
 
-@app.post("/solve", response_model=SolveResponse, tags=["solve"],
-          operation_id="solve",
-          dependencies=[Depends(_bearer)],
-          summary="Solve a captcha (dispatch by type)",
-          responses=_SOLVE_ERROR_RESPONSES)
-async def solve(req: SolveRequest = Body(..., openapi_examples=_SOLVE_EXAMPLES)):
-    """Solve any supported captcha and return the token.
-
-    Dispatch is by `type`; the variant is selected by optional fields:
-
-    - **Turnstile** — default route-intercept; `verify_url`+`verify_payload` to
-      solve-and-verify; `real_page:true` to drive the live page (pre_actions/post_fetch).
-    - **reCAPTCHA** — `version`: `v2` (checkbox + Mistral image fallback, `real_page` supported),
-      `v3` (score; pass `secret` to also return the score), `invisible`. `enterprise:true`
-      for Enterprise keys.
-    - **hCaptcha** — default checkbox (Mistral image/drag fallback); `action:"invisible"`
-      for the execute path; `real_page:true` for the live page.
-    - **cloudflare** — pass the full-page Cloudflare interstitial (Managed or JS challenge)
-      and return the `cf_clearance` cookie + `user_agent` + all cookies. No `sitekey`;
-      pass `proxy` so the cookie is bound to a replayable IP. See the README for the
-      replay contract (IP + JA3 + UA must match).
-    - **awswaf** — navigate an AWS-WAF-protected URL, let the silent JS challenge set
-      `aws-waf-token`, and return it + `user_agent` + all cookies. No `sitekey`; pass
-      `proxy` (same IP-bound replay contract as cloudflare). Silent challenge only —
-      no interactive visual-puzzle support.
-
-    **Success signal:** every response carries a uniform top-level `solved` bool — read
-    it and don't branch per-type. Type-specific detail still rides along (`token`,
-    `cf_clearance`, `score`, `expires_in`, `cookies`, `user_agent`, `post_fetch`, …).
-
-    **Error contract (two rules):** a solve that ran but didn't succeed returns **200**
-    with `solved:false` + `error` set. A **4xx/5xx** means the request never solved —
-    FastAPI's `{detail}` envelope (400 bad input, 408 timeout, 422 schema, 500 crash).
-    So: 2xx → read `solved`; non-2xx → read `detail`. Never both.
-    """
+def _validate_solve_request(req: SolveRequest):
     if req.type not in SUPPORTED:
         raise HTTPException(400, f"Unsupported type: {req.type}. Supported: {SUPPORTED}")
     if req.type not in _SELF_URL and not req.url:
@@ -590,6 +576,8 @@ async def solve(req: SolveRequest = Body(..., openapi_examples=_SOLVE_EXAMPLES))
         raise HTTPException(400, f"sitekey is required for type={req.type}")
     _validate_urls(req)
 
+
+async def _execute_solve(req: SolveRequest) -> dict:
     sk = req.sitekey or ""  # page-level / aliyun have no sitekey
     url_log = req.url or ""
     log.info("Solve: type=%s sitekey=%s url=%s", req.type, sk[:12], url_log)
@@ -625,6 +613,116 @@ async def solve(req: SolveRequest = Body(..., openapi_examples=_SOLVE_EXAMPLES))
         raise HTTPException(500, str(e))
     finally:
         _solve_current.pop(task_id, None)
+
+
+def _prune_jobs():
+    if len(_jobs) <= _MAX_JOBS:
+        return
+    finished = [jid for jid, j in _jobs.items() if j["status"] in ("done", "error")]
+    for jid in finished[:len(_jobs) - _MAX_JOBS]:
+        _jobs.pop(jid, None)
+
+
+async def _run_async_job(job_id: str, req: SolveRequest):
+    job = _jobs[job_id]
+    job["status"] = "running"
+    job["started_at"] = time.time()
+    try:
+        result = await _execute_solve(req)
+        job["status"] = "done"
+        job["status_code"] = 200
+        job["result"] = result
+    except HTTPException as e:
+        job["status"] = "error"
+        job["status_code"] = e.status_code
+        job["error"] = str(e.detail)
+    except Exception as e:
+        job["status"] = "error"
+        job["status_code"] = 500
+        job["error"] = str(e)
+    finally:
+        job["finished_at"] = time.time()
+        _prune_jobs()
+
+
+@app.post("/solve/async", status_code=202, response_model=AsyncJobAccepted, tags=["solve"],
+          operation_id="solveAsync",
+          dependencies=[Depends(_bearer)],
+          summary="Queue a solve job asynchronously (avoids gateway 502 timeouts)")
+async def solve_async(req: SolveRequest = Body(..., openapi_examples=_SOLVE_EXAMPLES)):
+    """Validate and queue a captcha solve in the background.
+
+    Returns `202 Accepted` immediately with a `job_id` so reverse proxies / PaaS
+    gateways never time out with `502 Bad Gateway` during slow solves or queues.
+    Poll `GET /jobs/{job_id}` until `status` is `done` or `error`.
+    """
+    _validate_solve_request(req)
+    job_id = secrets.token_hex(12)
+    _jobs[job_id] = {
+        "job_id": job_id,
+        "status": "pending",
+        "type": req.type,
+        "created_at": time.time(),
+        "started_at": None,
+        "finished_at": None,
+        "result": None,
+        "error": None,
+        "status_code": None,
+    }
+    _prune_jobs()
+    asyncio.create_task(_run_async_job(job_id, req))
+    return {"job_id": job_id, "status": "pending", "poll_url": f"/jobs/{job_id}"}
+
+
+@app.get("/jobs/{job_id}", response_model=AsyncJobStatus, tags=["solve"],
+         operation_id="getJob",
+         dependencies=[Depends(_bearer)],
+         summary="Poll status/result of an async solve job")
+async def get_job(job_id: str):
+    """Fetch the current state and result of a job created via `POST /solve/async`."""
+    job = _jobs.get(job_id)
+    if not job:
+        raise HTTPException(404, f"Job not found: {job_id}")
+    return job
+
+
+@app.post("/solve", response_model=SolveResponse, tags=["solve"],
+          operation_id="solve",
+          dependencies=[Depends(_bearer)],
+          summary="Solve a captcha (dispatch by type)",
+          responses=_SOLVE_ERROR_RESPONSES)
+async def solve(req: SolveRequest = Body(..., openapi_examples=_SOLVE_EXAMPLES)):
+    """Solve any supported captcha and return the token.
+
+    Dispatch is by `type`; the variant is selected by optional fields:
+
+    - **Turnstile** — default route-intercept; `verify_url`+`verify_payload` to
+      solve-and-verify; `real_page:true` to drive the live page (pre_actions/post_fetch).
+    - **reCAPTCHA** — `version`: `v2` (checkbox + Mistral image fallback, `real_page` supported),
+      `v3` (score; pass `secret` to also return the score), `invisible`. `enterprise:true`
+      for Enterprise keys.
+    - **hCaptcha** — default checkbox (Mistral image/drag fallback); `action:"invisible"`
+      for the execute path; `real_page:true` for the live page.
+    - **cloudflare** — pass the full-page Cloudflare interstitial (Managed or JS challenge)
+      and return the `cf_clearance` cookie + `user_agent` + all cookies. No `sitekey`;
+      pass `proxy` so the cookie is bound to a replayable IP. See the README for the
+      replay contract (IP + JA3 + UA must match).
+    - **awswaf** — navigate an AWS-WAF-protected URL, let the silent JS challenge set
+      `aws-waf-token`, and return it + `user_agent` + all cookies. No `sitekey`; pass
+      `proxy` (same IP-bound replay contract as cloudflare). Silent challenge only —
+      no interactive visual-puzzle support.
+
+    **Success signal:** every response carries a uniform top-level `solved` bool — read
+    it and don't branch per-type. Type-specific detail still rides along (`token`,
+    `cf_clearance`, `score`, `expires_in`, `cookies`, `user_agent`, `post_fetch`, …).
+
+    **Error contract (two rules):** a solve that ran but didn't succeed returns **200**
+    with `solved:false` + `error` set. A **4xx/5xx** means the request never solved —
+    FastAPI's `{detail}` envelope (400 bad input, 408 timeout, 422 schema, 500 crash).
+    So: 2xx → read `solved`; non-2xx → read `detail`. Never both.
+    """
+    _validate_solve_request(req)
+    return await _execute_solve(req)
 
 
 @app.get("/logs", response_model=LogsResponse, tags=["monitoring"],

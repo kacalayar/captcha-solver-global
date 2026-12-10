@@ -118,7 +118,9 @@ curl -X POST http://127.0.0.1:8877/solve \
 | `GET` | `/status` | Bearer token | Service status and currently running solve tasks |
 | `GET` | `/stats` | Bearer token | Cumulative solve statistics (success rate %, avg latency, per-type breakdown) |
 | `GET` | `/logs` | Bearer token | Recent solve events (ring buffer of last 100 events; `lines` caps at 200) |
-| `POST` | `/solve` | Bearer token | Solve a challenge, dispatched by `type` |
+| `POST` | `/solve` | Bearer token | Solve a challenge synchronously, dispatched by `type` |
+| `POST` | `/solve/async` | Bearer token | Queue a challenge asynchronously (`202` + `job_id`, avoids gateway 502 timeouts) |
+| `GET` | `/jobs/{job_id}` | Bearer token | Poll status and result of an async solve job |
 | `GET` | `/docs` | Public | Interactive **Scalar** API reference with runnable request examples |
 | `GET` | `/redoc` | Public | Clean **ReDoc** reference documentation |
 | `GET` | `/openapi.json` | Public | Raw OpenAPI 3 specification |
