@@ -226,6 +226,9 @@ class SolveRequest(BaseModel):
         None, description="Site key from the target page. Required for turnstile/recaptcha/"
         "hcaptcha; not used for type=cloudflare (page-level clearance).",
         examples=["0x4AAAAAAA..."])
+    rqdata: Optional[str] = Field(
+        None, description="hCaptcha enterprise: rqdata bound to the challenge. The returned "
+        "`ekey` pairs with the token; pass both to the verifier.")
     url: Optional[str] = Field(None, description="Page the captcha is on (also the intercept origin). "
                      "Required for all types except botguard (which defaults to the Google sign-in page).",
                      examples=["https://target.com"])
@@ -454,7 +457,7 @@ async def _dispatch(req: SolveRequest) -> dict:
     if req.type == "hcaptcha":
         from hcaptcha.solve import solve_hcaptcha, solve_hcaptcha_invisible, solve_hcaptcha_realpage
         if req.action == "invisible":
-            r = await solve_hcaptcha_invisible(req.sitekey, req.url)
+            r = await solve_hcaptcha_invisible(req.sitekey, req.url, req.rqdata)
         elif req.real_page:
             actions, fetches = _extract(req)
             r = await solve_hcaptcha_realpage(
