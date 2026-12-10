@@ -457,13 +457,13 @@ async def _dispatch(req: SolveRequest) -> dict:
     if req.type == "hcaptcha":
         from hcaptcha.solve import solve_hcaptcha, solve_hcaptcha_invisible, solve_hcaptcha_realpage
         if req.action == "invisible":
-            r = await solve_hcaptcha_invisible(req.sitekey, req.url, req.rqdata)
+            r = await solve_hcaptcha_invisible(req.sitekey, req.url, req.rqdata, req.proxy)
         elif req.real_page:
             actions, fetches = _extract(req)
             r = await solve_hcaptcha_realpage(
-                req.url, req.sitekey, req.timeout_s, actions, fetches)
+                req.url, req.sitekey, req.timeout_s, actions, fetches, req.proxy)
         else:
-            r = await solve_hcaptcha(req.sitekey, req.url)
+            r = await solve_hcaptcha(req.sitekey, req.url, proxy=req.proxy)
         return {"type": "hcaptcha", **r}
 
     if req.type == "cloudflare":
