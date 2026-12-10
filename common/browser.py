@@ -145,33 +145,33 @@ async def apply_fingerprint(context, fingerprint: dict = None) -> None:
     fp = fingerprint or {}
     if not any(fp.get(k) for k in ("platform", "webgl_vendor", "webgl_renderer")):
         return
-    await context.add_init_script(
-        """(fp) => {
-          const def = (obj, key, val) => { try {
-            Object.defineProperty(obj, key, {get: () => val, configurable: true});
-          } catch (e) {} };
-          if (fp.platform) {
-            def(navigator, 'platform', fp.platform);
-            if (navigator.userAgentData) {
-              const ch = fp.platform.startsWith('Mac') ? 'macOS'
-                : fp.platform.startsWith('Win') ? 'Windows' : 'Linux';
-              def(navigator.userAgentData, 'platform', ch);
-            }
-          }
-          if (fp.webgl_vendor || fp.webgl_renderer) {
-            for (const proto of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) {
-              if (!proto) continue;
-              const orig = proto.prototype.getParameter;
-              proto.prototype.getParameter = function(p) {
-                if (p === 37445 && fp.webgl_vendor) return fp.webgl_vendor;
-                if (p === 37446 && fp.webgl_renderer) return fp.webgl_renderer;
-                return orig.call(this, p);
-              };
-            }
-          }
-        }""",
-        fp,
+    script = (
+        "((fp) => {\n"
+        "  const def = (obj, key, val) => { try {\n"
+        "    Object.defineProperty(obj, key, {get: () => val, configurable: true});\n"
+        "  } catch (e) {} };\n"
+        "  if (fp.platform) {\n"
+        "    def(navigator, 'platform', fp.platform);\n"
+        "    if (navigator.userAgentData) {\n"
+        "      const ch = fp.platform.startsWith('Mac') ? 'macOS'\n"
+        "        : fp.platform.startsWith('Win') ? 'Windows' : 'Linux';\n"
+        "      def(navigator.userAgentData, 'platform', ch);\n"
+        "    }\n"
+        "  }\n"
+        "  if (fp.webgl_vendor || fp.webgl_renderer) {\n"
+        "    for (const proto of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) {\n"
+        "      if (!proto) continue;\n"
+        "      const orig = proto.prototype.getParameter;\n"
+        "      proto.prototype.getParameter = function(p) {\n"
+        "        if (p === 37445 && fp.webgl_vendor) return fp.webgl_vendor;\n"
+        "        if (p === 37446 && fp.webgl_renderer) return fp.webgl_renderer;\n"
+        "        return orig.call(this, p);\n"
+        "      };\n"
+        "    }\n"
+        "  }\n"
+        f"}})({json.dumps(fp)});"
     )
+    await context.add_init_script(script)
 
 
 def route_glob(url: str) -> str:
