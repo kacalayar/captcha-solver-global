@@ -79,20 +79,97 @@ async def run_pre_actions(page, actions: list):
         await asyncio.sleep(0.5)
 
 
-def browser_kwargs(prefix: str, proxy: str = "") -> dict:
+def browser_kwargs(prefix: str, proxy: str = "", user_agent: str = "",
+                   fingerprint: dict = None) -> dict:
     """Browser-trust levers, env-configurable per solver.
 
     prefix is TURNSTILE | RECAPTCHA | HCAPTCHA. Turnstile defaults headless=1;
     the interactive-checkbox solvers (recaptcha/hcaptcha) default headless=0.
     """
     default_headless = "1" if prefix == "TURNSTILE" else "0"
+    fp = fingerprint or {}
     kw = {"humanize": True,
           "headless": os.getenv(f"{prefix}_HEADLESS", default_headless) != "0"}
     if proxy or os.getenv(f"{prefix}_PROXY"):
         kw["proxy"] = proxy or os.environ[f"{prefix}_PROXY"]
+    if user_agent or fp.get("ua"):
+        kw["user_agent"] = user_agent or fp["ua"]
+    args = []
+    if fp.get("locale"):
+        args.append(f"--lang={fp['locale']}")
+        args.append(f"--fingerprint-locale={fp['locale']}")
+    if fp.get("timezone_id"):
+        args.append(f"--fingerprint-timezone={fp['timezone_id']}")
+    platform = fp.get("platform", "")
+    persona = next((p for k, p in (("Win", "windows"), ("Mac", "macos"), ("Linux", "linux"))
+                    if platform.startswith(k)), "")
+    if persona:
+        args.append(f"--fingerprint-platform={persona}")
+    vendor = fp.get("webgl_vendor", "")
+    for name in ("NVIDIA", "Intel"):
+        if name in vendor:
+            args.append(f"--fingerprint-gpu-vendor={name}")
+            break
+    viewport = fp.get("viewport") or {}
+    if viewport.get("width") and viewport.get("height"):
+        args += [f"--fingerprint-screen-width={viewport['width']}",
+                 f"--fingerprint-screen-height={viewport['height']}",
+                 f"--window-size={viewport['width']},{viewport['height']}"]
+    if args:
+        kw["args"] = args
     if os.getenv(f"{prefix}_GEOIP") == "1":
         kw["geoip"] = True
     return kw
+
+
+def browser_context_kwargs(fingerprint: dict = None) -> dict:
+    """Cookie-free context pinned to the caller's profile, not the launch default."""
+    fp = fingerprint or {}
+    kw = {}
+    viewport = fp.get("viewport") or {}
+    if viewport.get("width") and viewport.get("height"):
+        kw["viewport"] = {"width": int(viewport["width"]), "height": int(viewport["height"])}
+    if fp.get("locale"):
+        kw["locale"] = fp["locale"]
+    if fp.get("timezone_id"):
+        kw["timezone_id"] = fp["timezone_id"]
+    if fp.get("ua"):
+        kw["user_agent"] = fp["ua"]
+    return kw
+
+
+async def apply_fingerprint(context, fingerprint: dict = None) -> None:
+    """Patch values CloakBrowser cannot take as launch flags (exact WebGL strings, platform)."""
+    fp = fingerprint or {}
+    if not any(fp.get(k) for k in ("platform", "webgl_vendor", "webgl_renderer")):
+        return
+    await context.add_init_script(
+        """(fp) => {
+          const def = (obj, key, val) => { try {
+            Object.defineProperty(obj, key, {get: () => val, configurable: true});
+          } catch (e) {} };
+          if (fp.platform) {
+            def(navigator, 'platform', fp.platform);
+            if (navigator.userAgentData) {
+              const ch = fp.platform.startsWith('Mac') ? 'macOS'
+                : fp.platform.startsWith('Win') ? 'Windows' : 'Linux';
+              def(navigator.userAgentData, 'platform', ch);
+            }
+          }
+          if (fp.webgl_vendor || fp.webgl_renderer) {
+            for (const proto of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) {
+              if (!proto) continue;
+              const orig = proto.prototype.getParameter;
+              proto.prototype.getParameter = function(p) {
+                if (p === 37445 && fp.webgl_vendor) return fp.webgl_vendor;
+                if (p === 37446 && fp.webgl_renderer) return fp.webgl_renderer;
+                return orig.call(this, p);
+              };
+            }
+          }
+        }""",
+        fp,
+    )
 
 
 def route_glob(url: str) -> str:

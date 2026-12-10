@@ -231,6 +231,13 @@ class SolveRequest(BaseModel):
     rqdata: Optional[str] = Field(
         None, description="hCaptcha enterprise: rqdata bound to the challenge. The returned "
         "`ekey` pairs with the token; pass both to the verifier.")
+    user_agent: Optional[str] = Field(
+        None, description="hCaptcha: UA that will submit the token. The sidecar reuses it so "
+        "the token fingerprint matches the caller.")
+    fingerprint: Optional[dict] = Field(
+        None, description="hCaptcha: caller browser profile (ua, platform, locale, timezone_id, "
+        "viewport, webgl_vendor, webgl_renderer). Keeps the solving browser identical to the "
+        "one that will verify the token.")
     url: Optional[str] = Field(None, description="Page the captcha is on (also the intercept origin). "
                      "Required for all types except botguard (which defaults to the Google sign-in page).",
                      examples=["https://target.com"])
@@ -477,13 +484,17 @@ async def _dispatch(req: SolveRequest) -> dict:
     if req.type == "hcaptcha":
         from hcaptcha.solve import solve_hcaptcha, solve_hcaptcha_invisible, solve_hcaptcha_realpage
         if req.action == "invisible":
-            r = await solve_hcaptcha_invisible(req.sitekey, req.url, req.rqdata, req.proxy)
+            r = await solve_hcaptcha_invisible(
+                req.sitekey, req.url, req.rqdata, req.proxy, req.user_agent, req.fingerprint)
         elif req.real_page:
             actions, fetches = _extract(req)
             r = await solve_hcaptcha_realpage(
-                req.url, req.sitekey, req.timeout_s, actions, fetches, req.proxy)
+                req.url, req.sitekey, req.timeout_s, actions, fetches, req.proxy,
+                req.user_agent, req.fingerprint)
         else:
-            r = await solve_hcaptcha(req.sitekey, req.url, proxy=req.proxy)
+            r = await solve_hcaptcha(
+                req.sitekey, req.url, proxy=req.proxy, user_agent=req.user_agent,
+                fingerprint=req.fingerprint)
         return {"type": "hcaptcha", **r}
 
     if req.type == "cloudflare":

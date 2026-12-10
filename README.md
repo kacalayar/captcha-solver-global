@@ -150,6 +150,12 @@ Open `http://127.0.0.1:8877/docs` (**Scalar**) or `http://127.0.0.1:8877/redoc` 
   "real_page": false,                     // Solve on the live target page instead of a stub
   "timeout_s": 60,                        // Global deadline in seconds (returns 408 on expiry)
   "proxy": "http://user:pass@ip:port",    // Per-request proxy (cloudflare, awswaf, datadome, perimeterx, akamai, aliyun)
+  "user_agent": "Mozilla/5.0 ...",        // hCaptcha: UA that will submit the token
+  "fingerprint": {                        // hCaptcha: same profile as the submitting browser
+    "platform": "Win32", "locale": "en-US", "timezone_id": "America/New_York",
+    "viewport": { "width": 1366, "height": 900 },
+    "webgl_vendor": "Google Inc. (Intel)", "webgl_renderer": "ANGLE (...)"
+  },
   "pre_actions": [                        // UI steps executed before solving (real_page mode)
     { "type": "click", "selector": "#start", "timeout": 10000 }
   ],

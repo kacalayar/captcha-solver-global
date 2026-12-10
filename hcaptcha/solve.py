@@ -23,7 +23,8 @@ from pathlib import Path
 import cloakbrowser
 
 from common.mistral import KeyPool
-from common.browser import browser_kwargs, run_pre_actions, run_post_fetch, route_glob
+from common.browser import (apply_fingerprint, browser_context_kwargs, browser_kwargs,
+                            run_pre_actions, run_post_fetch, route_glob)
 
 log = logging.getLogger(__name__)
 _solve_lock = asyncio.Lock()
@@ -76,8 +77,8 @@ _INVISIBLE_PAGE = """<!DOCTYPE html><html><head>
 </body></html>"""
 
 
-def _browser_kwargs(proxy: str = "") -> dict:
-    return browser_kwargs("HCAPTCHA", proxy)
+def _browser_kwargs(proxy: str = "", user_agent: str = "", fingerprint: dict = None) -> dict:
+    return browser_kwargs("HCAPTCHA", proxy, user_agent, fingerprint)
 
 
 # ── Token harvest ─────────────────────────────────────────────────────
@@ -168,7 +169,8 @@ async def _solve_challenge(page) -> bool:
 # ── Main solver: checkbox (route-intercept) ───────────────────────────
 
 async def solve_hcaptcha(sitekey: str, url: str, max_attempts: int = 3,
-                         proxy: str = "") -> dict:
+                         proxy: str = "", user_agent: str = "",
+                         fingerprint: dict = None) -> dict:
     """Solve hCaptcha checkbox via route interception.
 
     Renders the widget on an intercepted page, auto-clicks the checkbox
@@ -182,8 +184,11 @@ async def solve_hcaptcha(sitekey: str, url: str, max_attempts: int = 3,
         div = f'<div class="h-captcha" data-sitekey="{sitekey}"></div>'
         page_data = HTML_TEMPLATE.replace("<!-- hcaptcha widget -->", div)
 
-        async with await cloakbrowser.launch_async(**_browser_kwargs(proxy)) as browser:
-            page = await browser.new_page()
+        async with await cloakbrowser.launch_async(
+                **_browser_kwargs(proxy, user_agent, fingerprint)) as browser:
+            ctx = await browser.new_context(**browser_context_kwargs(fingerprint))
+            await apply_fingerprint(ctx, fingerprint)
+            page = await ctx.new_page()
             try:
                 await page.route(route_glob(url), lambda r: r.fulfill(body=page_data, status=200))
                 await page.goto(url, wait_until="domcontentloaded", timeout=30000)
@@ -224,13 +229,14 @@ async def solve_hcaptcha(sitekey: str, url: str, max_attempts: int = 3,
                 return {"error": "No token obtained",
                         "elapsed": round(time.monotonic() - t0, 1)}
             finally:
-                await page.close()
+                await ctx.close()
 
 
 # ── Invisible (execute) ────────────────────────────────────────────────
 
 async def solve_hcaptcha_invisible(sitekey: str, url: str, rqdata: str = "",
-                                   proxy: str = "") -> dict:
+                                   proxy: str = "", user_agent: str = "",
+                                   fingerprint: dict = None) -> dict:
     """Solve hCaptcha invisible via programmatic hcaptcha.execute().
 
     Zero interaction — the token arrives without any challenge. Works for
@@ -241,8 +247,11 @@ async def solve_hcaptcha_invisible(sitekey: str, url: str, rqdata: str = "",
     t0 = time.monotonic()
     body = _INVISIBLE_PAGE.replace("__SITEKEY__", sitekey).replace("__RQDATA__", rqdata or "")
     async with _solve_lock:
-        async with await cloakbrowser.launch_async(**_browser_kwargs(proxy)) as browser:
-            page = await browser.new_page()
+        async with await cloakbrowser.launch_async(
+                **_browser_kwargs(proxy, user_agent, fingerprint)) as browser:
+            ctx = await browser.new_context(**browser_context_kwargs(fingerprint))
+            await apply_fingerprint(ctx, fingerprint)
+            page = await ctx.new_page()
             try:
                 await page.route(route_glob(url), lambda r: r.fulfill(body=body, status=200))
                 await page.goto(url, wait_until="domcontentloaded", timeout=30000)
@@ -250,9 +259,14 @@ async def solve_hcaptcha_invisible(sitekey: str, url: str, rqdata: str = "",
                     await asyncio.sleep(1)
                     token = await page.evaluate("() => window.__token || ''")
                     if token:
-                        ekey = await page.evaluate("() => window.__ekey || ''")
+                        ekey = ""
+                        for _ in range(30):
+                            ekey = await page.evaluate("() => window.__ekey || ''")
+                            if ekey:
+                                break
+                            await asyncio.sleep(0.1)
                         return {"token": token,
-                                **({"ekey": ekey} if ekey else {}),
+                                "ekey": ekey,
                                 "elapsed": round(time.monotonic() - t0, 1),
                                 "method": "invisible"}
                     err = await page.evaluate("() => window.__err || ''")
@@ -262,7 +276,7 @@ async def solve_hcaptcha_invisible(sitekey: str, url: str, rqdata: str = "",
                 return {"error": "execute() timed out",
                         "elapsed": round(time.monotonic() - t0, 1)}
             finally:
-                await page.close()
+                await ctx.close()
 
 
 # ── Real page solver ──────────────────────────────────────────────────
@@ -294,7 +308,8 @@ async def solve_hcaptcha_realpage(url: str, sitekey: str = None,
                                    timeout_s: int = 60,
                                    pre_actions: list = None,
                                    post_fetch: list = None,
-                                   proxy: str = "") -> dict:
+                                   proxy: str = "", user_agent: str = "",
+                                   fingerprint: dict = None) -> dict:
     """Navigate a real page, execute pre_actions, click hCaptcha checkbox,
     return token + cookies + optional post_fetch results.
 
@@ -309,8 +324,11 @@ async def solve_hcaptcha_realpage(url: str, sitekey: str = None,
     """
     t0 = time.monotonic()
     async with _solve_lock:
-        async with await cloakbrowser.launch_async(**_browser_kwargs(proxy)) as browser:
-            page = await browser.new_page()
+        async with await cloakbrowser.launch_async(
+                **_browser_kwargs(proxy, user_agent, fingerprint)) as browser:
+            ctx = await browser.new_context(**browser_context_kwargs(fingerprint))
+            await apply_fingerprint(ctx, fingerprint)
+            page = await ctx.new_page()
             try:
                 await page.goto(url, wait_until="domcontentloaded", timeout=45000)
                 if pre_actions:
@@ -356,7 +374,7 @@ async def solve_hcaptcha_realpage(url: str, sitekey: str = None,
 
                 return result
             finally:
-                await page.close()
+                await ctx.close()
 
 
 if __name__ == "__main__":
